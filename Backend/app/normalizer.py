@@ -78,111 +78,179 @@ BLOCKED_INFERRED_SOFT_SKILLS = {
 # Skill inference helpers
 # ---------------------------------------------------------------------------
 
-# Lightweight keyword → canonical skill name map.
-# Keys are lowercase substrings to match against raw text.
-# Add to this map as the skill library grows.
+# Keyword → canonical skill name.
+# Keys must NOT contain trailing spaces — word boundaries are enforced by
+# _compile_skill_pattern() at module load time instead.
 _SKILL_KEYWORD_MAP: dict[str, str] = {
-    # Languages
+    # Languages — short names (go, r, java) get strict \b boundaries below
     "python":       "Python",
-    "java ":        "Java",         # trailing space avoids matching "javascript"
+    "java":         "Java",
     "javascript":   "JavaScript",
     "typescript":   "TypeScript",
     "kotlin":       "Kotlin",
     "swift":        "Swift",
     "c++":          "C++",
     "rust":         "Rust",
-    "go ":          "Go",
+    "go":           "Go",
     "ruby":         "Ruby",
     "scala":        "Scala",
-    "r ":           "R",
+    "r":            "R",
     # Data / ML
-    "pandas":           "pandas",
-    "numpy":            "NumPy",
-    "scikit":           "scikit-learn",
-    "tensorflow":       "TensorFlow",
-    "pytorch":          "PyTorch",
-    "sql":              "SQL",
-    "sqlite":           "SQLite",
-    "postgresql":       "PostgreSQL",
-    "mysql":            "MySQL",
-    "mongodb":          "MongoDB",
-    "spark":            "Apache Spark",
-    "kafka":            "Apache Kafka",
-    "nlp":              "NLP",
-    "natural language": "NLP",
-    "regex":            "Regex",
+    "pandas":             "pandas",
+    "numpy":              "NumPy",
+    "scikit":             "scikit-learn",
+    "tensorflow":         "TensorFlow",
+    "pytorch":            "PyTorch",
+    "sql":                "SQL",
+    "sqlite":             "SQLite",
+    "postgresql":         "PostgreSQL",
+    "mysql":              "MySQL",
+    "mongodb":            "MongoDB",
+    "spark":              "Apache Spark",
+    "kafka":              "Apache Kafka",
+    "nlp":                "NLP",
+    "natural language":   "NLP",
+    "regex":              "Regex",
     "regular expression": "Regex",
-    "llm":              "LLM Integration",
-    "large language":   "LLM Integration",
-    "openai":           "LLM Integration",
-    "groq":             "LLM Integration",
-    "fuzzy":            "Fuzzy Matching",
+    "llm":                "LLM Integration",
+    "large language":     "LLM Integration",
+    "openai":             "LLM Integration",
+    "groq":               "LLM Integration",
+    "fuzzy":              "Fuzzy Matching",
     # Web / infra
-    "rest":             "REST APIs",
-    "graphql":          "GraphQL",
-    "docker":           "Docker",
-    "kubernetes":       "Kubernetes",
-    "aws":              "AWS",
-    "gcp":              "GCP",
-    "azure":            "Azure",
-    "streamlit":        "Streamlit",
-    "flask":            "Flask",
-    "django":           "Django",
-    "fastapi":          "FastAPI",
-    "react":            "React",
-    "node":             "Node.js",
+    "rest":        "REST APIs",
+    "graphql":     "GraphQL",
+    "docker":      "Docker",
+    "kubernetes":  "Kubernetes",
+    "aws":         "AWS",
+    "gcp":         "GCP",
+    "azure":       "Azure",
+    "streamlit":   "Streamlit",
+    "flask":       "Flask",
+    "django":      "Django",
+    "fastapi":     "FastAPI",
+    "react":       "React",
+    "node":        "Node.js",
     # Practices
-    "mvvm":             "MVVM",
-    "agile":            "Agile",
-    "scrum":            "Agile",
-    "git":              "Git",
-    "ci/cd":            "CI/CD",
-    "test-driven":      "TDD",
+    "mvvm":         "MVVM",
+    "agile":        "Agile",
+    "scrum":        "Agile",
+    "git":          "Git",
+    "ci/cd":        "CI/CD",
+    "test-driven":  "TDD",
     # Domains
-    "data engineer":    "Data Engineering",
-    "data pipeline":    "Data Engineering",
-    "etl":              "Data Engineering",
-    "data clean":       "Data Cleaning",
-    "data analys":      "Data Analysis",
-    "machine learning": "Machine Learning",
+    "data engineer":      "Data Engineering",
+    "data pipeline":      "Data Engineering",
+    "etl":                "Data Engineering",
+    "data clean":         "Data Cleaning",
+    "data analys":        "Data Analysis",
+    "machine learning":   "Machine Learning",
     "software architect": "Software Architecture",
     "system design":      "Software Architecture",
     "clinical":           "Clinical Data",
 }
 
-# Explicit signal words that suggest impact is present in text.
-_IMPACT_SIGNAL_PATTERNS = [
-    r"\d+\s*%",                        # "30%", "3 %"
-    r"\d+\s*(hour|hr|day|week|month)", # "10 hours", "2 days"
-    r"saved",                          # "saved X"
-    r"reduc",                          # "reduced", "reduction"
-    r"increas",                        # "increased"
-    r"improv",                         # "improved"
-    r"\d+\s*(user|client|customer|patient|student)",
-    r"(zero|no)\s+(error|bug|break|downtime)",
-    r"\d+x\s",                         # "3x faster"
-    r"100\s*%",
-    r"accurac",                        # "accuracy"
+
+def _compile_skill_pattern(keyword: str) -> re.Pattern:
+    """
+    Compile a keyword into a word-boundary-aware regex pattern.
+
+    Rules:
+    - If the keyword starts/ends with an alphanumeric character, use \\b on that
+      side so "go" never matches inside "django" or "mongo".
+    - If it starts/ends with a non-word character (e.g. "c++" ends with "+"),
+      use a zero-width lookahead/lookbehind instead, since \\b cannot be placed
+      next to a non-word character.
+    - re.escape() handles special characters ("+", "/", ".") safely.
+    - Matching is case-insensitive.
+    """
+    stripped = keyword.strip()
+    escaped  = re.escape(stripped)
+    prefix   = r"\b"      if stripped[0].isalnum()  else r"(?<!\w)"
+    suffix   = r"\b"      if stripped[-1].isalnum() else r"(?!\w)"
+    return re.compile(prefix + escaped + suffix, re.IGNORECASE)
+
+
+# Compiled at module load — list of (pattern, canonical_skill_name).
+# Multiple keywords can map to the same canonical (e.g. "nlp" and "natural language" → "NLP").
+# All aliases are checked; only one Skill object is created per canonical.
+_SKILL_PATTERNS: list[tuple[re.Pattern, str]] = [
+    (_compile_skill_pattern(kw), canonical)
+    for kw, canonical in _SKILL_KEYWORD_MAP.items()
 ]
 
-_IMPACT_RE = re.compile(
-    "|".join(_IMPACT_SIGNAL_PATTERNS),
+
+# ---------------------------------------------------------------------------
+# Impact detection — two-tier approach
+# ---------------------------------------------------------------------------
+#
+# Tier 1 (high-confidence): patterns that are sufficient alone.
+#   These represent unambiguous outcome signals — a percentage, a multiplier,
+#   a zero-defect claim. No context check required.
+#
+# Tier 2 (requires both): an outcome verb AND a concrete quantity must appear
+#   in the same sentence. Either alone is not enough:
+#   - "reduced complexity" (verb, no quantity) → NOT impact
+#   - "working with 3 clients" (quantity, no outcome verb) → NOT impact
+#   - "reduced manual work for 3 clients" (both) → IS impact
+#
+_IMPACT_TIER1_RE = re.compile(
+    r"""
+    \d+\s*%                                             # percentage:  "30%", "3 %"
+    | \b\d+x\b                                          # multiplier:  "3x faster"
+    | \b(zero|no)\s+(errors?|bugs?|breaks?|downtimes?)  # zero-defect: "zero errors"
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# Outcome verbs: the subject of the sentence achieved or caused a measurable change.
+# sav\w* covers: save, saved, saving, saves
+# Deliberately excludes bare "accuracy" / "improve" without an agent/result.
+_IMPACT_OUTCOME_VERBS_RE = re.compile(
+    r"\b(sav\w+|eliminat\w+|reduc\w+|increas\w+|improv\w+|deploy\w+|"
+    r"deliver\w+|achiev\w+|automat\w+|cut\b|shorten\w*|generat\w+|replac\w+)\b",
+    re.IGNORECASE,
+)
+
+# Concrete quantities: a number paired with a unit representing scope or scale.
+# Plural forms (hours, days, clients, ...) are explicitly covered with s?
+_IMPACT_QUANTITY_RE = re.compile(
+    r"\b\d+\s*(hours?|hr|days?|weeks?|months?|years?|"
+    r"users?|clients?|customers?|patients?|students?|"
+    r"records?|requests?|transactions?|rows?|items?|cases?|teams?|repos?|projects?)\b",
     re.IGNORECASE,
 )
 
 
+def _sentence_is_impact(sentence: str) -> bool:
+    """
+    Return True only if the sentence contains an unambiguous outcome signal.
+
+    Tier 1 alone is sufficient.
+    Tier 2 requires both an outcome verb and a concrete quantity.
+    """
+    if _IMPACT_TIER1_RE.search(sentence):
+        return True
+    if _IMPACT_OUTCOME_VERBS_RE.search(sentence) and _IMPACT_QUANTITY_RE.search(sentence):
+        return True
+    return False
+
+
 def _infer_skills_from_text(*text_sources: str | None) -> list[Skill]:
     """
-    Scan one or more text sources for known skill keywords.
-    Returns a deduplicated list of Skill objects.
-    Soft skills are never inferred here — see BLOCKED_INFERRED_SOFT_SKILLS.
+    Scan one or more text sources for known skill keywords using word-boundary
+    regex matching. Returns a deduplicated list of Skill objects.
+
+    Soft skills are never inferred — see BLOCKED_INFERRED_SOFT_SKILLS.
+    Short ambiguous keywords (e.g. "go", "r") are matched with \\b so they
+    cannot match as substrings inside longer words ("django", "for", etc.).
     """
-    combined = " ".join(t for t in text_sources if t).lower()
+    combined = " ".join(t for t in text_sources if t)
     seen: set[str] = set()
     skills: list[Skill] = []
 
-    for keyword, canonical in _SKILL_KEYWORD_MAP.items():
-        if keyword in combined and canonical not in seen:
+    for pattern, canonical in _SKILL_PATTERNS:
+        if canonical not in seen and pattern.search(combined):
             seen.add(canonical)
             skills.append(Skill(
                 id=f"skl-inferred-{uuid.uuid4().hex[:8]}",
@@ -196,33 +264,34 @@ def _infer_skills_from_text(*text_sources: str | None) -> list[Skill]:
 
 def _extract_impact_verbatim(text: str) -> str | None:
     """
-    Return the first sentence in `text` that contains an explicit impact signal.
-    Returns None if no signal is found.
+    Return the first sentence in `text` that passes the two-tier impact check.
+    Returns None if no qualifying sentence is found.
 
-    This never invents a metric — it only surfaces what is already there.
+    Never invents content — only surfaces sentences already in the source text.
     """
     sentences = re.split(r"(?<=[.!?])\s+", text.strip())
     for sentence in sentences:
-        if _IMPACT_RE.search(sentence):
+        if _sentence_is_impact(sentence):
             return sentence.strip()
     return None
 
 
 def _infer_tags_from(*sources: str | None) -> list[str]:
     """
-    Derive tags from topic lists, language names, and keyword matches.
-    Returns lowercase strings only.
+    Derive tags from text sources using the same word-boundary patterns as
+    skill inference. Returns lowercase canonical names as tag strings.
     """
+    combined = " ".join(s for s in sources if s)
     tags: list[str] = []
-    combined = " ".join(s for s in sources if s).lower()
+    seen: set[str] = set()
 
-    # Pull words that appear in the skill keyword map as natural tags
-    for keyword in _SKILL_KEYWORD_MAP:
-        clean = keyword.strip()
-        if clean in combined and clean not in tags:
-            tags.append(clean)
+    for pattern, canonical in _SKILL_PATTERNS:
+        tag = canonical.lower()
+        if tag not in seen and pattern.search(combined):
+            seen.add(tag)
+            tags.append(tag)
 
-    return list(dict.fromkeys(tags))  # deduplicate, preserve order
+    return tags
 
 
 def _parse_date(value: Any) -> date | None:
@@ -313,11 +382,32 @@ def _normalize_github(raw: dict[str, Any]) -> EvidenceItem:
     ))
 
     # dates
-    date_start = _parse_date(raw.get("created_at"))
-    date_end   = _parse_date(raw.get("pushed_at"))
-    if date_end:
-        score -= 0.03   # penalty: date_end is last push, not confirmed end date
-    # Never invent dates — both stay None if unparseable
+    date_start    = _parse_date(raw.get("created_at"))
+    pushed_at_raw = raw.get("pushed_at")
+    date_end      = _parse_date(pushed_at_raw)
+
+    ingestion_warnings: list[str] = []
+
+    if pushed_at_raw is None:
+        # Field was not provided at all — activity recency is unknown.
+        # Apply a larger penalty than when it's present-but-assumed,
+        # and surface a warning so downstream consumers know why date_end is None.
+        score -= 0.05
+        ingestion_warnings.append(
+            "pushed_at not provided — date_end set to None; "
+            "activity recency and repo end date cannot be determined."
+        )
+    elif date_end is None:
+        # Field was provided but could not be parsed into a valid date.
+        score -= 0.05
+        ingestion_warnings.append(
+            f"pushed_at value {pushed_at_raw!r} could not be parsed — "
+            "date_end set to None."
+        )
+    else:
+        # Field present and parsed — apply the standard assumption penalty:
+        # pushed_at is the last push date, not a confirmed project end date.
+        score -= 0.03
 
     # impact: BLOCKED for GitHub
     impact = None
@@ -353,6 +443,7 @@ def _normalize_github(raw: dict[str, Any]) -> EvidenceItem:
         confidence_score=_clamp_confidence(score),
         proof_type=proof_type,
         proof_notes=proof_notes,
+        ingestion_warnings=ingestion_warnings,
     )
 
 
