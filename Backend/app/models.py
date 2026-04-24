@@ -173,6 +173,11 @@ class EvidenceItem:
     proof_type:       Optional[ProofType] = None
     proof_notes:      Optional[str] = None
 
+    # Populated by normalize_to_evidence() when fields were absent, unparseable,
+    # or assumed. Does not affect validity — a record with warnings is still usable.
+    # Examples: "pushed_at missing — date_end set to None"
+    ingestion_warnings: list[str] = field(default_factory=list)
+
     created_at:       datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at:       datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 

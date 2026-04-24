@@ -367,7 +367,240 @@ class TestNormalizeManual:
 # Shared integrity tests
 # ---------------------------------------------------------------------------
 
-class TestIntegrity:
+class TestBugFixes:
+    """
+    Regression tests for the three identified bugs.
+
+    1. pushed_at silent None → must populate ingestion_warnings and penalise confidence
+    2. Impact regex false positives → sentences without a real outcome must not trigger
+    3. Skill substring collisions → short keywords must not match inside longer words
+    """
+
+    # ------------------------------------------------------------------
+    # Bug 1 — pushed_at validation
+    # ------------------------------------------------------------------
+
+    def test_pushed_at_missing_sets_date_end_none(self, github_raw):
+        github_raw.pop("pushed_at", None)
+        item = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        assert item.date_end is None
+
+    def test_pushed_at_missing_populates_ingestion_warning(self, github_raw):
+        github_raw.pop("pushed_at", None)
+        item = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        assert len(item.ingestion_warnings) > 0
+        assert any("pushed_at" in w for w in item.ingestion_warnings)
+
+    def test_pushed_at_missing_penalises_confidence_more_than_present(self, github_raw):
+        item_with    = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        no_push_raw  = {**github_raw}
+        no_push_raw.pop("pushed_at", None)
+        item_without = normalize_to_evidence(no_push_raw, SourceType.GITHUB)
+        assert item_without.confidence_score < item_with.confidence_score
+
+    def test_pushed_at_unparseable_sets_date_end_none(self, github_raw):
+        github_raw["pushed_at"] = "not-a-date"
+        item = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        assert item.date_end is None
+
+    def test_pushed_at_unparseable_populates_ingestion_warning(self, github_raw):
+        github_raw["pushed_at"] = "not-a-date"
+        item = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        assert any("pushed_at" in w for w in item.ingestion_warnings)
+
+    def test_pushed_at_valid_has_no_ingestion_warning(self, github_raw):
+        item = normalize_to_evidence(github_raw, SourceType.GITHUB)
+        assert not any("pushed_at" in w for w in item.ingestion_warnings)
+
+    def test_normal_items_have_empty_ingestion_warnings(self, linkedin_raw):
+        item = normalize_to_evidence(linkedin_raw, SourceType.LINKEDIN)
+        assert item.ingestion_warnings == []
+
+    # ------------------------------------------------------------------
+    # Bug 2 — Impact regex false positives
+    # ------------------------------------------------------------------
+
+    def test_impact_not_extracted_from_assignment_sentence(self):
+        """'assigned to 5 teams' has a number + count noun but no outcome verb → not impact."""
+        raw = {
+            "title":   "Project Lead",
+            "company": "Acme",
+            "bullets": ["Assigned to 5 teams across the organisation."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is None
+
+    def test_impact_not_extracted_from_bare_verb_no_quantity(self):
+        """'reduced complexity' has an outcome verb but no quantity → not impact."""
+        raw = {
+            "title":   "Engineer",
+            "company": "Acme",
+            "bullets": ["Reduced complexity of the legacy codebase significantly."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is None
+
+    def test_impact_not_extracted_from_bare_accuracy_mention(self):
+        """'checked for accuracy' contains the word accuracy but is not an outcome."""
+        raw = {
+            "title":   "Analyst",
+            "company": "Acme",
+            "bullets": ["Reviewed data entries for accuracy and completeness."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is None
+
+    def test_impact_not_extracted_from_improved_without_quantity(self):
+        """'improved performance' alone is not an outcome — no metric attached."""
+        raw = {
+            "title":   "Dev",
+            "company": "Acme",
+            "bullets": ["Improved performance of the authentication service."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is None
+
+    def test_impact_extracted_for_percentage(self):
+        """Percentage is a tier-1 signal and sufficient alone."""
+        raw = {
+            "title":   "Engineer",
+            "company": "Acme",
+            "bullets": ["Refactored the pipeline and reduced build times by 40%."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is not None
+        assert "40%" in item.impact
+
+    def test_impact_extracted_for_multiplier(self):
+        """'3x' is a tier-1 signal and sufficient alone."""
+        raw = {
+            "title":   "Engineer",
+            "company": "Acme",
+            "bullets": ["Optimised the query layer, achieving 3x throughput improvement."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is not None
+
+    def test_impact_extracted_for_zero_defect(self):
+        """'zero errors' is a tier-1 signal."""
+        raw = {
+            "title":   "QA",
+            "company": "Acme",
+            "bullets": ["Released the module with zero errors in production."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is not None
+
+    def test_impact_extracted_for_outcome_verb_plus_quantity(self):
+        """Outcome verb + concrete quantity satisfies tier-2."""
+        raw = {
+            "title":   "Intern",
+            "company": "Acme",
+            "bullets": ["Automated the reporting pipeline, saving 8 hours of analyst work per week."],
+        }
+        item = normalize_to_evidence(raw, SourceType.LINKEDIN)
+        assert item.impact is not None
+        assert "8 hour" in item.impact.lower()
+
+    # ------------------------------------------------------------------
+    # Bug 3 — Skill word-boundary enforcement
+    # ------------------------------------------------------------------
+
+    def test_go_not_matched_inside_django(self):
+        raw = {
+            "title":       "Django Developer",
+            "description": "Built web applications using Django and MongoDB.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Go" not in skill_names
+
+    def test_go_not_matched_inside_mongo(self):
+        raw = {
+            "title":       "Backend Dev",
+            "description": "Worked with MongoDB for data storage.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Go" not in skill_names
+
+    def test_go_matched_as_standalone_word(self):
+        raw = {
+            "title":       "Systems Engineer",
+            "description": "Wrote backend services in Go for a high-throughput API.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Go" in skill_names
+
+    def test_java_not_matched_inside_javascript(self):
+        raw = {
+            "title":       "Frontend Developer",
+            "description": "Built interactive UIs using JavaScript and TypeScript.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Java" not in skill_names
+
+    def test_java_matched_as_standalone_word(self):
+        raw = {
+            "title":       "Backend Dev",
+            "description": "Implemented REST APIs in Java using Spring Boot.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Java" in skill_names
+
+    def test_rust_not_matched_inside_trusted(self):
+        raw = {
+            "title":       "Engineer",
+            "description": "Built a trusted, robust deployment pipeline.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Rust" not in skill_names
+
+    def test_rust_matched_as_standalone_word(self):
+        raw = {
+            "title":       "Systems Programmer",
+            "description": "Wrote a memory-safe networking library in Rust.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Rust" in skill_names
+
+    def test_git_not_matched_inside_digital(self):
+        raw = {
+            "title":       "Analyst",
+            "description": "Led a digital transformation initiative for a legitimate enterprise client.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Git" not in skill_names
+
+    def test_node_not_matched_inside_knowledge(self):
+        raw = {
+            "title":       "Consultant",
+            "description": "Applied domain knowledge to model the business problem.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        assert "Node.js" not in skill_names
+
+    def test_sql_not_matched_inside_postgresql_duplicate(self):
+        """If PostgreSQL is matched, SQL should not also appear as a separate skill."""
+        raw = {
+            "title":       "Data Engineer",
+            "description": "Designed and optimised PostgreSQL schemas for a reporting pipeline.",
+        }
+        item = normalize_to_evidence(raw, SourceType.MANUAL)
+        skill_names = {s.name for s in item.skills}
+        # PostgreSQL should match; SQL may also match as a standalone substring
+        # in "PostgreSQL" only if word boundaries are not enforced — verify it doesn't
+        assert "PostgreSQL" in skill_names
+        # "SQL" as \bSQL\b should NOT match inside "PostgreSQL" because
+        # "S" in "PostgreSQL" is not at a word boundary
+        assert "SQL" not in skill_names
 
     def test_confidence_floor_never_breached(self):
         """Even a maximally sparse entry must not score below 0.10."""
