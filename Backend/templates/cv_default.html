@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ user.name }} — CV</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; color: #222; }
+        h1 { font-size: 2rem; margin-bottom: 0.25rem; }
+        .headline { color: #555; margin-bottom: 1.5rem; }
+        h2 { font-size: 1.1rem; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #ccc; padding-bottom: 4px; margin-top: 2rem; }
+        ul { padding-left: 1.2rem; }
+        li { margin-bottom: 0.4rem; }
+        .meta { font-size: 0.85rem; color: #666; }
+        .warning { color: #b94a00; font-size: 0.8rem; }
+    </style>
+</head>
+<body>
+
+    {# Header #}
+    <h1>{{ user.name }}</h1>
+    <p class="headline">{{ user.headline }}</p>
+    {% if user.email %}<p class="meta">{{ user.email }}</p>{% endif %}
+
+    {# Skills #}
+    {% if skills %}
+    <h2>Skills</h2>
+    <p>{{ skills | join(", ") }}</p>
+    {% endif %}
+
+    {# Experience #}
+    {% if experience_items %}
+    <h2>Experience</h2>
+    {% for item in experience_items %}
+    <div>
+        <strong>{{ item.title }}</strong>
+        <span class="meta"> · {{ item.date_start or "" }}{% if item.date_end %} – {{ item.date_end }}{% endif %}</span>
+        <p>{{ item.description }}</p>
+        {% if item.impact %}<p><em>{{ item.impact }}</em></p>{% endif %}
+        {% if item.ingestion_warnings %}
+        {% for w in item.ingestion_warnings %}
+        <p class="warning">⚠ {{ w }}</p>
+        {% endfor %}
+        {% endif %}
+    </div>
+    {% endfor %}
+    {% endif %}
+
+    {# Projects #}
+    {% if project_items %}
+    <h2>Projects</h2>
+    {% for item in project_items %}
+    <div>
+        <strong>{{ item.title }}</strong>
+        {% if item.source_url %}<span class="meta"> · <a href="{{ item.source_url }}">{{ item.source_url }}</a></span>{% endif %}
+        <p>{{ item.description }}</p>
+    </div>
+    {% endfor %}
+    {% endif %}
+
+</body>
+</html>
