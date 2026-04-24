@@ -1,12 +1,11 @@
 from contextlib import asynccontextmanager
-from typing import Annotated
 
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .auth import get_current_user, router as auth_router
+from .auth import router as auth_router
 from .db import init_db
-from .schemas import UserOut
+from .routers.evidence import router as evidence_router
 
 
 @asynccontextmanager
@@ -26,8 +25,4 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
-
-
-@app.get("/api/evidence", tags=["evidence"])
-async def _evidence_stub(current_user: Annotated[UserOut, Depends(get_current_user)]):
-    return []
+app.include_router(evidence_router)
