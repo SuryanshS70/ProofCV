@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .auth import router as auth_router
 from .db import init_db
 from .routers.evidence import router as evidence_router
+from .routers.roles import router as roles_router
 
 
 @asynccontextmanager
@@ -26,3 +27,4 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(evidence_router)
+app.include_router(roles_router)
