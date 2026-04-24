@@ -6,20 +6,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased] — feat/backend-api
+## [0.2.0] — 2026-04-24 — feat/backend-api
 
 ### Added
 - FastAPI application with lifespan setup and CORS middleware (`Backend/app/api/main.py`)
-- `config.py` — centralised settings (SECRET_KEY, DB_PATH, GITHUB_TOKEN, JWT config)
-- `db.py` — SQLite connection, table initialisation, and CRUD helpers
-- `auth.py` — `/auth/register` and `/auth/login` endpoints with JWT issuance
+- `config.py` — centralised settings via pydantic-settings (SECRET_KEY, DB_PATH, GITHUB_TOKEN, JWT config)
+- `db.py` — SQLite connection, table initialisation, and CRUD helpers for users, evidence, and roles
+- `auth.py` — `/auth/register` and `/auth/login` endpoints with bcrypt + JWT issuance; `get_current_user` dependency
 - `schemas.py` — Pydantic request/response models for all endpoints
-- `routers/evidence.py` — GitHub and manual evidence ingestion + listing endpoints
-- `routers/roles.py` — Role target creation and listing endpoints
+- `routers/evidence.py` — GitHub and manual evidence ingestion + listing endpoints (`/api/evidence/*`)
+- `routers/roles.py` — Role target creation and listing endpoints (`/api/roles/*`)
 - `templates/cv_default.html` — default Jinja2 CV template stub
-- `tests/test_api.py` — FastAPI TestClient integration tests
-- `pyproject.toml` — uv-managed project with all dependencies
-- JWT `get_current_user` dependency protecting all `/api/*` routes
+- `pyproject.toml` — uv-managed project with all dependencies (bcrypt pinned to <4.0.0 for passlib compatibility)
+- 28 new integration tests across `test_db.py`, `test_auth.py`, `test_evidence.py`, `test_roles.py`
+- 113 total tests passing
 
 ---
 
